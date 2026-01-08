@@ -1,0 +1,199 @@
+import streamlit as st
+import pandas as pd
+import matplotlib.pyplot as plt
+from datetime import datetime, timedelta
+import os
+
+# Page configuration
+st.set_page_config(
+    page_title="Performance Tracker",
+    page_icon="📊",
+    layout="wide"
+)
+
+# Define the CSV path
+CSV_PATH = 'PerformanceData.csv'
+
+def aggregate_to_monthly(df):
+    """Aggregate weekly data to monthly averages"""
+    start_date = pd.Timestamp('2026-01-05')
+    dates = [start_date + pd.Timedelta(weeks=i) for i in range(len(df))]
+    df_with_dates = df.copy()
+    df_with_dates['date'] = dates
+    df_with_dates.set_index('date', inplace=True)
+    
+    monthly = df_with_dates.resample('MS').mean()
+    monthly.index = [d.strftime('%b %Y') for d in monthly.index]
+    
+    return monthly
+
+def aggregate_to_quarterly(df):
+    """Aggregate weekly data to quarterly averages"""
+    start_date = pd.Timestamp('2026-01-05')
+    dates = [start_date + pd.Timedelta(weeks=i) for i in range(len(df))]
+    df_with_dates = df.copy()
+    df_with_dates['date'] = dates
+    df_with_dates.set_index('date', inplace=True)
+    
+    quarterly = df_with_dates.resample('QS').mean()
+    quarterly.index = [f"Q{d.quarter} {d.year}" for d in quarterly.index]
+    
+    return quarterly
+
+def create_chart(df, title):
+    """Create a matplotlib chart"""
+    fig, ax = plt.subplots(figsize=(12, 6))
+    
+    colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2']
+    
+    for idx, column in enumerate(df.columns):
+        ax.plot(range(len(df)), df[column], marker='o', label=column,
+               linewidth=2, color=colors[idx % len(colors)], markersize=8)
+        
+        # Add name label at the last data point
+        last_x = len(df) - 1
+        last_y = df[column].iloc[-1]
+        ax.annotate(column.strip(),
+                   xy=(last_x, last_y),
+                   xytext=(10, 0),
+                   textcoords='offset points',
+                   fontsize=9,
+                   fontweight='bold',
+                   color=colors[idx % len(colors)])
+    
+    ax.set_xticks(range(len(df)))
+    ax.set_xticklabels(df.index, rotation=45, ha='right')
+    ax.set_xlabel('Period', fontsize=10)
+    ax.set_ylabel('Performance Metric', fontsize=10)
+    ax.set_title(title, fontsize=12, fontweight='bold')
+    ax.legend(loc='upper left', framealpha=0.9)
+    ax.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    return fig
+
+def save_new_data(person_data):
+    """Save new week's data to CSV"""
+    new_data = {f'Person {i+1}': [person_data[i]] for i in range(7)}
+    df_new = pd.DataFrame(new_data)
+    
+    # Check if file exists
+    try:
+        df_existing = pd.read_csv(CSV_PATH, index_col=0)
+        week_num = len(df_existing)
+    except (FileNotFoundError, Exception):
+        week_num = 0
+        df_existing = None
+    
+    # Create week label
+    start_date = pd.Timestamp('2026-01-05')
+    week_start = start_date + pd.Timedelta(weeks=week_num)
+    week_label = f"{week_start.strftime('%b %d')}-{(week_start + pd.Timedelta(days=6)).strftime('%d')}"
+    df_new.index = [week_label]
+    
+    # Combine and save
+    if df_existing is not None:
+        df_combined = pd.concat([df_existing, df_new])
+    else:
+        df_combined = df_new
+    
+    df_combined.to_csv(CSV_PATH)
+    return True
+
+# Main app
+st.title("📊 Performance Tracker Dashboard")
+
+# Sidebar for data entry
+with st.sidebar:
+    st.header("Add New Weekly Data")
+    
+    with st.form("data_entry_form"):
+        st.write("Enter performance metrics for this week:")
+        
+        person_values = []
+        for i in range(1, 8):
+            val = st.number_input(f"Person {i}", min_value=0.0, max_value=100.0, value=0.0, step=1.0, key=f"person_{i}")
+            person_values.append(val)
+        
+        submitted = st.form_submit_button("Submit Data", type="primary")
+        
+        if submitted:
+            if all(v > 0 for v in person_values):
+                save_new_data(person_values)
+                st.success("✅ Data saved successfully!")
+                st.rerun()
+            else:
+                st.error("⚠️ Please enter values greater than 0 for all people")
+
+# Load and display data
+try:
+    df = pd.read_csv(CSV_PATH, index_col=0)
+    
+    if df.empty or len(df) == 0:
+        raise ValueError("No data")
+    
+    # Convert to float
+    for col in df.columns:
+        df[col] = pd.to_numeric(df[col], errors='coerce')
+    
+    # Create tabs
+    tab1, tab2, tab3, tab4 = st.tabs(["📈 Weekly", "📅 Monthly", "📆 Quarterly", "📋 Data Table"])
+    
+    with tab1:
+        st.subheader("Weekly Performance Trends")
+        fig = create_chart(df, "Weekly Performance")
+        st.pyplot(fig)
+        
+        # Show latest week stats
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Total Weeks", len(df))
+        with col2:
+            avg_performance = df.iloc[-1].mean()
+            st.metric("Latest Week Avg", f"{avg_performance:.1f}")
+        with col3:
+            if len(df) > 1:
+                prev_avg = df.iloc[-2].mean()
+                delta = avg_performance - prev_avg
+                st.metric("Week-over-Week", f"{delta:+.1f}")
+    
+    with tab2:
+        st.subheader("Monthly Performance Trends")
+        df_monthly = aggregate_to_monthly(df)
+        
+        if len(df_monthly) > 0:
+            fig = create_chart(df_monthly, "Monthly Performance")
+            st.pyplot(fig)
+        else:
+            st.info("📊 Not enough data for monthly view yet. Keep adding weekly data!")
+    
+    with tab3:
+        st.subheader("Quarterly Performance Trends")
+        df_quarterly = aggregate_to_quarterly(df)
+        
+        if len(df_quarterly) > 0:
+            fig = create_chart(df_quarterly, "Quarterly Performance")
+            st.pyplot(fig)
+        else:
+            st.info("📊 Not enough data for quarterly view yet (need 13+ weeks of data)")
+    
+    with tab4:
+        st.subheader("Raw Data")
+        st.dataframe(df, use_container_width=True)
+        
+        # Download button
+        csv = df.to_csv()
+        st.download_button(
+            label="📥 Download CSV",
+            data=csv,
+            file_name="performance_data.csv",
+            mime="text/csv"
+        )
+
+except (FileNotFoundError, ValueError, Exception) as e:
+    st.info("👋 Welcome! No data yet. Use the sidebar to add your first week of data.")
+    st.image("https://via.placeholder.com/800x400.png?text=Add+Your+First+Week+of+Data", use_container_width=True)
+
+# Footer
+st.markdown("---")
+st.caption("Performance Tracker v1.0 | Updated in real-time")
